@@ -1,0 +1,17 @@
+# Vendor firmware dumps, sector backups, and unpacked stock binaries (keep local, do not redistribute)
+dumps/
+work/
+
+# Official JieLi pi32v2 Linux toolchain (136 MB; download via docs/CUSTOMIZING.md)
+toolchain/
+
+# External third-party repositories (e.g. kagaimiq/ghidra-jieli)
+third_party/
+
+# Build artifacts & Python caches
+**/__pycache__/
+*.py[cod]
+c_patches/build/
+*.o
+*.elf
+*.tmp

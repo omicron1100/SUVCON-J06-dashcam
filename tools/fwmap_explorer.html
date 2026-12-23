@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SUVCON firmware map</title>
+<style>
+  :root { --bg:#fbfbfa; --panel:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e4e2dc; --accent:#2f6fb0;
+          --warn:#a8580c; --hl:#fff3c4; --code:#f5f4f0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --panel:#1e1e1c; --ink:#e9e7e1; --muted:#9a978f; --line:#34332f; --accent:#7fb0e6;
+            --warn:#e0a060; --hl:#4a4020; --code:#232321; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .meta { color:var(--muted); font-size:12px; }
+  nav { display:flex; gap:4px; padding:6px 16px; border-bottom:1px solid var(--line); }
+  nav button { border:1px solid var(--line); background:var(--panel); color:var(--ink); padding:4px 10px; border-radius:6px; cursor:pointer; }
+  nav button.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  main { display:flex; height:calc(100vh - 92px); }
+  #side { width:330px; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #side input[type=search] { margin:8px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); }
+  #side label { font-size:12px; color:var(--muted); margin:0 8px 6px; }
+  #list { overflow:auto; flex:1; font:12px/1.5 ui-monospace, monospace; }
+  #list div { padding:1px 10px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #list div:hover { background:var(--code); }
+  #list div.sel { background:var(--hl); }
+  #list .addr { color:var(--muted); margin-right:6px; }
+  .unreach { color:var(--warn); }
+  #view { flex:1; overflow:auto; padding:14px 20px; }
+  h2 { font-size:18px; margin:0 0 4px; font-family:ui-monospace, monospace; }
+  .sub { color:var(--muted); margin-bottom:10px; }
+  .chips a { display:inline-block; margin:2px 4px 2px 0; padding:1px 7px; border:1px solid var(--line); border-radius:10px;
+             font:12px ui-monospace, monospace; color:var(--accent); text-decoration:none; background:var(--panel); }
+  .sec { margin:10px 0 4px; font-weight:600; font-size:13px; }
+  pre { background:var(--code); padding:10px 12px; border-radius:8px; font:12px/1.5 ui-monospace, monospace; overflow:auto; }
+  pre a { color:var(--accent); text-decoration:none; }
+  pre .str { color:#8a5a00; }
+  @media (prefers-color-scheme: dark) { pre .str { color:#e0b870; } }
+  pre .par { color:var(--muted); }
+  table { border-collapse:collapse; font-size:13px; }
+  td, th { border-bottom:1px solid var(--line); padding:3px 10px 3px 0; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td a { color:var(--accent); text-decoration:none; font-family:ui-monospace, monospace; }
+  svg text { font:11px ui-monospace, monospace; fill:var(--ink); }
+  svg .node rect { fill:var(--panel); stroke:var(--line); }
+  svg .node.me rect { stroke:var(--accent); stroke-width:2; }
+  svg .node { cursor:pointer; }
+  svg path { stroke:var(--muted); fill:none; opacity:.55; }
+  .note { color:var(--muted); font-size:12px; max-width:900px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SUVCON firmware map</h1>
+  <span class="meta" id="meta"></span>
+</header>
+<nav id="tabs"></nav>
+<main>
+  <div id="side">
+    <input type="search" id="q" placeholder="filter: name, 0xaddr, or string text">
+    <label><input type="checkbox" id="named"> named only</label>
+    <div id="list"></div>
+  </div>
+  <div id="view"></div>
+</main>
+<script>
+const D = /*__FWMAP_DATA__*/null;
+const hex = a => "0x" + a.toString(16).padStart(8, "0");
+const byAddr = new Map(D.funcs.map(f => [f.a, f]));
+const byName = new Map(D.funcs.map(f => [f.n, f]));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const link = a => { const f = byAddr.get(a); return f ? `<a href="#f=${hex(a)}">${esc(f.n)}</a>` : hex(a); };
+const unnamed = n => /^sub_/.test(n);
+
+document.getElementById("meta").textContent =
+  `${D.image} · sha256 ${D.sha256.slice(0, 12)}… · ${D.funcs.length} functions · code ends ${hex(D.code_end)} · ` +
+  `${D.apps.length} apps · ${D.ui.length} UI handlers`;
+
+const TABS = ["Functions", "Apps", "UI handlers", "Intents", "Constant-arg calls"];
+let tab = "Functions";
+const tabsEl = document.getElementById("tabs");
+function drawTabs() {
+  tabsEl.innerHTML = TABS.map(t => `<button class="${t === tab ? "on" : ""}" data-t="${t}">${t}</button>`).join("");
+}
+tabsEl.onclick = e => { const t = e.target.dataset.t; if (t) { location.hash = "t=" + encodeURIComponent(t); } };
+
+// ---------------------------------------------------------------- function list
+const listEl = document.getElementById("list"), qEl = document.getElementById("q"), namedEl = document.getElementById("named");
+let current = null;
+function drawList() {
+  const q = qEl.value.trim().toLowerCase(), named = namedEl.checked;
+  const out = [];
+  for (const f of D.funcs) {
+    if (named && unnamed(f.n)) continue;
+    if (q && !(f.n.toLowerCase().includes(q) || hex(f.a).includes(q) || f.s.some(s => s.toLowerCase().includes(q)))) continue;
+    out.push(`<div data-a="${f.a}" class="${f.a === current ? "sel" : ""}"><span class="addr">${hex(f.a).slice(2)}</span>` +
+             `<span class="${f.r ? "" : "unreach"}">${esc(f.n)}</span></div>`);
+    if (out.length > 4000) break;
+  }
+  listEl.innerHTML = out.join("");
+}
+listEl.onclick = e => { const d = e.target.closest("div[data-a]"); if (d) location.hash = "f=" + hex(+d.dataset.a); };
+qEl.oninput = drawList; namedEl.onchange = drawList;
+
+// ---------------------------------------------------------------- neighbourhood graph
+function graph(f) {
+  const ins = f.in.slice(0, 14), outs = f.out.slice(0, 22);
+  const rows = Math.max(ins.length, outs.length, 1), H = Math.max(60, rows * 22 + 20), W = 900, bw = 250;
+  const y = (i, n) => 10 + (H - 20) * (i + 0.5) / Math.max(n, 1);
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+  const node = (a, x, yy, me) => {
+    const g = byAddr.get(a), n = g ? g.n : hex(a);
+    return `<g class="node${me ? " me" : ""}" data-a="${a}"><rect x="${x}" y="${yy - 9}" width="${bw}" height="18" rx="4"/>` +
+           `<text x="${x + 6}" y="${yy + 4}">${esc(n.length > 34 ? n.slice(0, 33) + "…" : n)}</text></g>`;
+  };
+  const my = H / 2;
+  ins.forEach((a, i) => { s += `<path d="M${10 + bw},${y(i, ins.length)} C${325},${y(i, ins.length)} ${325},${my} ${325 + 0},${my}"/>`; });
+  outs.forEach((a, i) => { s += `<path d="M${325 + bw},${my} C${600},${my} ${600},${y(i, outs.length)} ${640},${y(i, outs.length)}"/>`; });
+  ins.forEach((a, i) => s += node(a, 10, y(i, ins.length)));
+  outs.forEach((a, i) => s += node(a, 640, y(i, outs.length)));
+  s += node(f.a, 325, my, true);
+  s += "</svg>";
+  const more = (f.in.length > ins.length ? ` (+${f.in.length - ins.length} more callers)` : "") +
+               (f.out.length > outs.length ? ` (+${f.out.length - outs.length} more callees)` : "");
+  return s + (more ? `<div class="note">${more}</div>` : "");
+}
+document.getElementById("view").addEventListener("click", e => {
+  const g = e.target.closest("g.node"); if (g) location.hash = "f=" + hex(+g.dataset.a);
+});
+
+// ---------------------------------------------------------------- asm rendering with links
+function asmHtml(asm) {
+  return asm.split("\n").map(line => {
+    let h = esc(line);
+    h = h.replace(/-&gt; ([A-Za-z_][\w?]*(?:\+0x[0-9a-f]+)?)/g, (m, n) => {
+      const base = n.split("+")[0], f = byName.get(base);
+      return f ? `-&gt; <a href="#f=${hex(f.a)}">${esc(n)}</a>` : m;
+    });
+    h = h.replace(/-&gt; (0x[0-9a-f]+)/g, (m, a) => `-&gt; <a href="#L${a}">${a}</a>`);
+    h = h.replace(/; (&quot;.*)$/, (m, s) => `; <span class="str">${s}</span>`);
+    h = h.replace(/&amp;([A-Za-z_][\w?]*)/g, (m, n) => { const f = byName.get(n); return f ? `&amp;<a href="#f=${hex(f.a)}">${esc(n)}</a>` : m; });
+    h = h.replace(/^([0-9a-f]{8}):/, (m, a) => `<span id="L0x${a.replace(/^0+/, "")}">${a}</span>:`);
+    if (/:  \|\| /.test(line)) h = h.replace("|| ", '<span class="par">|| </span>');
+    return h;
+  }).join("\n");
+}
+
+function showFunc(a) {
+  const f = byAddr.get(a) || byAddr.get([...byAddr.keys()].filter(k => k <= a).pop());
+  if (!f) return;
+  current = f.a;
+  const v = document.getElementById("view");
+  v.innerHTML =
+    `<h2>${esc(f.n)}</h2>` +
+    `<div class="sub">${hex(f.a)} · ${f.sz} bytes · ${f.in.length} callers · ${f.out.length} callees` +
+    `${f.r ? "" : ' · <span class="unreach">not reached from vectors/tables/callbacks (static view)</span>'}</div>` +
+    (f.c ? `<div class="note">${esc(f.c)}</div>` : "") +
+    graph(f) +
+    (f.dr.length ? `<div class="sec">Referenced from data</div><div class="chips">${f.dr.map(d => `<a>${hex(d)}</a>`).join("")}</div>` : "") +
+    (f.s.length ? `<div class="sec">Strings</div><pre>${f.s.map(s => esc(JSON.stringify(s))).join("\n")}</pre>` : "") +
+    `<div class="sec">Disassembly <span class="note">(|| = runs in parallel with the line above; "-&gt;" targets are links)</span></div>` +
+    `<pre>${asmHtml(f.asm)}</pre>`;
+  v.scrollTop = 0;
+  drawList();
+  const sel = listEl.querySelector(".sel"); if (sel) sel.scrollIntoView({block: "nearest"});
+}
+
+// ---------------------------------------------------------------- tables
+function table(head, rows) {
+  return `<table><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`;
+}
+function showTab() {
+  const v = document.getElementById("view");
+  if (tab === "Apps") {
+    v.innerHTML = `<h2>Apps</h2><div class="note">Every app has ops {state_machine, event_handler}. start_app({name, action, data, exdata}) ` +
+      `runs the target app's state_machine with the intent; key/device events go to the current app's event_handler ` +
+      `first, then to app_core_sys_event_handler. Action 0xa1b2c00 = leave the app (ACTION_BACK).</div>` +
+      table(["app", "entry", "state machine", "event handler"], D.apps.map(p =>
+        [esc(p.name), hex(p.entry), link(p.state_machine), p.event_handler ? link(p.event_handler) : "-"]));
+  } else if (tab === "UI handlers") {
+    v.innerHTML = `<h2>UI element handlers</h2><div class="note">Records {id, ontouch, onkey, onchange}. 0x020000xx ids are windows; ` +
+      `the high byte of other ids is the element type in the .sty layout (5 = list/grid, 8 = battery, 9 = time, 0xd = player).</div>` +
+      table(["element id", "layout", "ontouch", "onkey", "onchange"], D.ui.map(h =>
+        [hex(h.id), h.sty ? `${esc(h.sty[0])} type ${h.sty[1]} @ ${hex(h.sty[2])}` : "-",
+         h.ontouch ? link(h.ontouch) : "", h.onkey ? link(h.onkey) : "", h.onchange ? link(h.onchange) : ""]));
+  } else if (tab === "Intents") {
+    v.innerHTML = `<h2>start_app() call sites</h2><div class="note">Recovered by constant propagation; "?" = not a constant at the call.</div>` +
+      table(["site", "in", "app", "action", "data", "exdata"], D.intents.map(i =>
+        [hex(i.site), link(i.func), esc(i.name), i.action != null ? "0x" + i.action.toString(16) : "?", esc(i.data), esc(i.exdata)]));
+  } else if (tab === "Constant-arg calls") {
+    v.innerHTML = `<h2>Calls with constant arguments</h2>` +
+      table(["site", "in", "call"], D.args.map(r => [hex(r.site), link(r.func), esc(`${r.callee}(${r.args.join(", ")})`)]));
+  }
+}
+
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith("f=")) { tab = "Functions"; drawTabs(); showFunc(parseInt(h.slice(2), 16)); return; }
+  if (h.startsWith("t=")) { tab = h.slice(2); drawTabs(); if (tab === "Functions") { drawList(); if (current) showFunc(current); } else showTab(); return; }
+  if (h.startsWith("L0x")) { const el = document.getElementById(h); if (el) el.scrollIntoView({block: "center"}); return; }
+  drawTabs(); drawList(); showFunc(byName.get("usb_app_state_machine")?.a ?? D.funcs[0].a);
+}
+window.onhashchange = route;
+route();
+</script>
+</body>
+</html>
